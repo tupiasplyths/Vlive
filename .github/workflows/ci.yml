@@ -3,14 +3,16 @@ name: CI
 on:
   push:
     branches: [main, master]
-    tags:
-      - 'v*'
   pull_request:
     branches: [main, master]
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   BUN_VERSION: '1.4.5'
@@ -20,6 +22,7 @@ jobs:
   typecheck:
     name: Typecheck
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -40,12 +43,17 @@ jobs:
       - name: TypeScript check
         run: bun run typecheck
 
+      - name: Run unit tests
+        run: bun test
+
       - name: Expo Doctor
         run: bunx expo-doctor
 
   web-export:
     name: Web export
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: typecheck
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

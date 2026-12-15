@@ -1,68 +1,119 @@
 import { View, Text, FlatList,TouchableOpacity,Image ,StyleSheet, RefreshControl} from 'react-native';
-import { useState,useCallback } from 'react';
+import { useState,useCallback,useEffect,useRef } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
 import { getLiveChannels, getChannelOtherLive, type LiveChannelItem } from '../utils/fetchChannels';
+import { dedupeLiveItems } from '../utils/liveFeed';
 import { openYouTubeVideo } from '../utils/Redirect';
 import { handleDelete } from '../utils/ResponseHelper';
 
-const LiveChannels = (): React.JSX.Element => {
-	 const renderChannelItem = ({ item }: { item: LiveChannelItem }) => (
-        <View style={styles.channelItemContainer}> 
-            <TouchableOpacity
-                style={styles.channelTouchableArea} 
-                onPress={() => openYouTubeVideo(item.VideoId)} 
-            >
-                <Image
-                    source={{ uri: item.channelThumbnail }}
-                    style={styles.thumbnail}
-                />
-                <View style={styles.channelInfo}>
-                    <Text style={styles.channelTitle}>{item.channelTitle}</Text>
-                </View>
-            </TouchableOpacity>
+const FOCUS_REFRESH_THROTTLE_MS = 60_000;
 
-            <View style={styles.actionButtonsContainer}>
-                <TouchableOpacity
-                    style={styles.actionButton}
-                    onPress={() => handleDelete(item.ChannelID,loadData)} 
-                >
-                    <Text style={styles.actionButtonText}>Delete</Text>
-                </TouchableOpacity>
-            </View>
-        </View>
-    );
+const LiveChannels = (): React.JSX.Element => {
 	const [refreshing, setRefreshing] = useState(false);
 	const [items, setOtherLive] = useState<LiveChannelItem[]>([]);
-	const loadData = useCallback(async () => {
-        setRefreshing(true);
-        try {
-            const [holodexResult, youtubeResult] = await Promise.allSettled([
-                getLiveChannels(),
-                getChannelOtherLive(),
-            ]);
-            if (holodexResult.status === 'rejected') {
-                console.error("Lỗi khi tải dữ liệu Holodex:", holodexResult.reason);
-            }
-            if (youtubeResult.status === 'rejected') {
-                console.error("Lỗi khi tải dữ liệu YouTube:", youtubeResult.reason);
-            }
-            const holodexData = holodexResult.status === 'fulfilled' ? holodexResult.value : [];
-            const youtubeData = youtubeResult.status === 'fulfilled' ? youtubeResult.value : [];
-            const combined = [...holodexData, ...youtubeData];
-            const uniqueData = combined.filter((item, index, self) =>
-                index === self.findIndex((t) =>
-                    item.VideoId
-                        ? t.VideoId === item.VideoId
-                        : !t.VideoId && t.ChannelID === item.ChannelID
-                )
-            );
-            setOtherLive(uniqueData);
+	const [error, setError] = useState<string | null>(null);
+	const [warning, setWarning] = useState<string | null>(null);
+	const lastRefreshAtRef = useRef(0);
+	const requestIdRef = useRef(0);
+	const mountedRef = useRef(true);
+
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+		};
+	}, []);
+
+	const loadData = useCallback(async (force = false) => {
+		if (!mountedRef.current) return;
+		const now = Date.now();
+		if (!force && now - lastRefreshAtRef.current < FOCUS_REFRESH_THROTTLE_MS) {
+			return;
+		}
+		lastRefreshAtRef.current = now;
+		const requestId = ++requestIdRef.current;
+		const isCurrentRequest = () =>
+			mountedRef.current && requestIdRef.current === requestId;
+
+		setRefreshing(true);
+		setError(null);
+		setWarning(null);
+		try {
+			const [holodexResult, youtubeResult] = await Promise.allSettled([
+				getLiveChannels(),
+				getChannelOtherLive(),
+			]);
+			if (!isCurrentRequest()) return;
+
+			const failedSources: string[] = [];
+			if (holodexResult.status === 'rejected') {
+				console.error("Lỗi khi tải dữ liệu Holodex:", holodexResult.reason);
+				failedSources.push('Holodex');
+			}
+			if (youtubeResult.status === 'rejected') {
+				console.error("Lỗi khi tải dữ liệu YouTube:", youtubeResult.reason);
+				failedSources.push('YouTube');
+			}
+
+			const holodexData =
+				holodexResult.status === 'fulfilled' ? holodexResult.value.items : [];
+			const youtubeData =
+				youtubeResult.status === 'fulfilled' ? youtubeResult.value.items : [];
+			const youtubeFailedCount =
+				youtubeResult.status === 'fulfilled' ? youtubeResult.value.failedCount : 0;
+
+			setOtherLive(dedupeLiveItems([...holodexData, ...youtubeData]));
+			setError(
+				failedSources.length > 0
+					? `Couldn't load live channels from ${failedSources.join(' and ')}. Pull down to try again.`
+					: null
+			);
+			setWarning(
+				youtubeFailedCount > 0
+					? `Couldn't load ${youtubeFailedCount} YouTube channel${youtubeFailedCount === 1 ? '' : 's'}. Pull down to try again.`
+					: null
+			);
 		} catch (error) {
-            console.error("Lỗi khi tải dữ liệu:", error);
-        } finally {
-            setRefreshing(false);
-        }	
-    }, []);
+			console.error("Lỗi khi tải dữ liệu:", error);
+			if (!isCurrentRequest()) return;
+			setError("Couldn't load live channels. Pull down to try again.");
+		} finally {
+			if (isCurrentRequest()) {
+				setRefreshing(false);
+			}
+		}
+	}, []);
+
+	const renderChannelItem = ({ item }: { item: LiveChannelItem }) => {
+		const canRemove = typeof item.ChannelID === 'string' && item.ChannelID.trim() !== '';
+		return (
+			<View style={styles.channelItemContainer}>
+				<TouchableOpacity
+					style={styles.channelTouchableArea}
+					onPress={() => openYouTubeVideo(item.VideoId)}
+				>
+					<Image
+						source={{ uri: item.channelThumbnail }}
+						style={styles.thumbnail}
+					/>
+					<View style={styles.channelInfo}>
+						<Text style={styles.channelTitle}>{item.channelTitle}</Text>
+					</View>
+				</TouchableOpacity>
+
+				{canRemove && (
+					<View style={styles.actionButtonsContainer}>
+						<TouchableOpacity
+							style={styles.actionButton}
+							onPress={() => handleDelete(item.ChannelID, () => loadData(true))}
+						>
+							<Text style={styles.actionButtonText}>Remove channel</Text>
+						</TouchableOpacity>
+					</View>
+				)}
+			</View>
+		);
+	};
 
     useFocusEffect(
         useCallback(() => {
@@ -71,14 +122,29 @@ const LiveChannels = (): React.JSX.Element => {
     );
 	return (
 		<View style={styles.container}>
+            {error && (
+                <View style={styles.errorContainer}>
+                    <Text style={styles.errorText}>{error}</Text>
+                </View>
+            )}
+            {warning && (
+                <View style={styles.errorContainer}>
+                    <Text style={styles.errorText}>{warning}</Text>
+                </View>
+            )}
             <FlatList
                 data={items}
                 renderItem={renderChannelItem}
                 keyExtractor={(item, index) => item.VideoId || `video-${index}`}
+                ListEmptyComponent={
+                    !refreshing && items.length === 0 && !error ? (
+                        <Text style={styles.emptyText}>No live channels available right now.</Text>
+                    ) : null
+                }
                 refreshControl={
                     <RefreshControl
                         refreshing={refreshing}
-                        onRefresh={loadData} 
+                        onRefresh={() => loadData(true)}
                     />
                 }
             />

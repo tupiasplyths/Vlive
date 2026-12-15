@@ -1,11 +1,28 @@
 import { GetChannelList, type Channel } from './storage';
 import { HOLODEX_API_KEY, GG_API_KEY } from '@env';
+import {
+	filterYouTubeLiveItems,
+	normalizeHolodexLive,
+	type LiveChannelItem,
+} from './liveFeed';
 
-export interface LiveChannelItem {
-	VideoId: string;
-	ChannelID: string;
+export type { LiveChannelItem } from './liveFeed';
+
+const REQUEST_TIMEOUT_MS = 10_000;
+const MAX_CHANNEL_REQUEST_CONCURRENCY = 4;
+const YOUTUBE_SEARCH_URL = 'https://www.googleapis.com/youtube/v3/search';
+const YOUTUBE_CHANNELS_URL = 'https://www.googleapis.com/youtube/v3/channels';
+const HOLODEX_LIVE_URL = 'https://holodex.net/api/v2/users/live';
+
+interface ChannelSearchItem {
 	channelTitle: string;
 	channelThumbnail: string;
+	ChannelIDs: string;
+}
+
+export interface LiveChannelResult {
+	items: LiveChannelItem[];
+	failedCount: number;
 }
 
 function updateQueryStringParameters(uri: string, params: Record<string, string>): string {
@@ -14,11 +31,16 @@ function updateQueryStringParameters(uri: string, params: Record<string, string>
 	let separator = hasQueryString ? "&" : "?";
 
 	Object.entries(params).forEach(([key, value]) => {
+		const encodedValue = encodeURIComponent(value);
 		const re = new RegExp("([?&])" + key + "=.*?(&|$)", "i");
 		if (result.match(re)) {
-			result = result.replace(re, '$1' + key + "=" + value + '$2');
+			result = result.replace(
+				re,
+				(_match, prefix: string, suffix: string) =>
+					`${prefix}${key}=${encodedValue}${suffix}`
+			);
 		} else {
-			result += separator + key + "=" + value;
+			result += separator + key + "=" + encodedValue;
 			separator = "&";
 		}
 	});
@@ -26,126 +48,191 @@ function updateQueryStringParameters(uri: string, params: Record<string, string>
 	return result;
 }
 
-export async function getLiveChannels(): Promise<LiveChannelItem[]> {
-	const savedChannels = (await GetChannelList()).filter(
-		(channel): channel is Channel => channel.type === 'holodex'
-	);
-	const channelIDs = savedChannels.map((channel) => channel.id).filter(Boolean);
-	if (channelIDs.length === 0) return [];
-
-	const url = updateQueryStringParameters(
-		'https://holodex.net/api/v2/users/live', {
-		channels: channelIDs.join(',')
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+	if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+		return undefined;
 	}
-	);
+	return value as Record<string, unknown>;
+}
+
+function getString(value: unknown): string {
+	return typeof value === 'string' ? value : '';
+}
+
+async function fetchJson(url: string, headers?: Record<string, string>): Promise<unknown> {
+	const controller = new AbortController();
+	const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
 	try {
 		const response = await fetch(url, {
 			method: 'GET',
-			headers: {
-				'Content-Type': 'application/json',
-				'X-APIKEY': HOLODEX_API_KEY,
-			}
+			headers,
+			signal: controller.signal,
 		});
 		if (!response.ok) {
 			throw new Error(`HTTP error! status: ${response.status}`);
 		}
-		const json = await response.json();
-		return normalizeHolodexLive(json, savedChannels);
+		return await response.json();
 	} catch (error) {
-		console.error('Error fetching Holodex live channels:', error);
-		return [];
+		if (controller.signal.aborted) {
+			throw new Error(`Request timed out after ${REQUEST_TIMEOUT_MS / 1000}s`);
+		}
+		throw error;
+	} finally {
+		clearTimeout(timeoutId);
 	}
 }
 
-export async function getChannelOtherLive(): Promise<LiveChannelItem[]> {
-	const savedChannels = (await GetChannelList()).filter(
-		(channel): channel is Channel => channel.type === 'youtube'
-	);
-	const gg_url = "https://www.googleapis.com/youtube/v3/search";
-	const items: LiveChannelItem[] = [];
+async function mapWithConcurrency<T, R>(
+	items: T[],
+	concurrency: number,
+	worker: (item: T) => Promise<R>
+): Promise<Array<
+	| { status: 'fulfilled'; value: R }
+	| { status: 'rejected'; reason: unknown }
+>> {
+	const results: Array<
+		| { status: 'fulfilled'; value: R }
+		| { status: 'rejected'; reason: unknown }
+	> = new Array(items.length);
+	let nextIndex = 0;
 
-	for (const channel of savedChannels) {
-		try {
-			const url = updateQueryStringParameters(gg_url, {
+	const runWorker = async (): Promise<void> => {
+		while (true) {
+			const index = nextIndex;
+			nextIndex += 1;
+			if (index >= items.length) return;
+
+			try {
+				results[index] = { status: 'fulfilled', value: await worker(items[index]) };
+			} catch (reason) {
+				results[index] = { status: 'rejected', reason };
+			}
+		}
+	};
+
+	const workerCount = Math.min(Math.max(1, concurrency), items.length);
+	await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+	return results;
+}
+
+function hasChannelId(channel: Channel): boolean {
+	return typeof channel.id === 'string' && channel.id.trim() !== '';
+}
+
+export async function getLiveChannels(): Promise<LiveChannelResult> {
+	const savedChannels = (await GetChannelList()).filter(
+		(channel): channel is Channel => channel.type === 'holodex' && hasChannelId(channel)
+	);
+	if (savedChannels.length === 0) {
+		return { items: [], failedCount: 0 };
+	}
+
+	const url = updateQueryStringParameters(HOLODEX_LIVE_URL, {
+		channels: savedChannels.map((channel) => channel.id).join(','),
+	});
+
+	try {
+		const json = await fetchJson(url, {
+			'X-APIKEY': HOLODEX_API_KEY,
+		});
+		return {
+			items: normalizeHolodexLive(json, savedChannels),
+			failedCount: 0,
+		};
+	} catch (error) {
+		console.error('Error fetching Holodex live channels:', error);
+		throw error;
+	}
+}
+
+export async function getChannelOtherLive(): Promise<LiveChannelResult> {
+	const savedChannels = (await GetChannelList()).filter(
+		(channel): channel is Channel => channel.type === 'youtube' && hasChannelId(channel)
+	);
+	if (savedChannels.length === 0) {
+		return { items: [], failedCount: 0 };
+	}
+
+	const results = await mapWithConcurrency(
+		savedChannels,
+		MAX_CHANNEL_REQUEST_CONCURRENCY,
+		async (channel) => {
+			const url = updateQueryStringParameters(YOUTUBE_SEARCH_URL, {
 				part: 'snippet',
 				channelId: channel.id,
 				type: 'video',
 				eventType: 'live',
 				key: GG_API_KEY,
 			});
-			const response = await fetch(url, {
-				method: 'GET',
-				headers: {
-					'Content-Type': 'application/json',
-				}
-			});
-			if (!response.ok) {
-				throw new Error(`HTTP error! status: ${response.status}`);
-			}
-			const json = await response.json();
-			const channelItems = filterData(json, channel);
-			items.push(...channelItems);
-		} catch (error) {
-			console.error(`Error fetching live status for channel ${channel.id}:`, error);
+			const json = await fetchJson(url);
+			return filterYouTubeLiveItems(json, channel);
 		}
+	);
+
+	const items: LiveChannelItem[] = [];
+	let failureCount = 0;
+
+	results.forEach((result, index) => {
+		if (result.status === 'fulfilled') {
+			items.push(...result.value);
+		} else {
+			failureCount += 1;
+			console.error(
+				`Error fetching live status for channel ${savedChannels[index].id}:`,
+				result.reason
+			);
+		}
+	});
+
+	if (failureCount === savedChannels.length) {
+		throw new Error('Failed to fetch live status for all YouTube channels');
 	}
-	return items;
+
+	return { items, failedCount: failureCount };
 }
 
-export async function getChannelID(channelName: string) {
-	const gg_url = "https://www.googleapis.com/youtube/v3/search"
-	var channels: any[] = [];
+export async function getChannelID(channelName: string): Promise<ChannelSearchItem[]> {
 	try {
-		let url = updateQueryStringParameters(gg_url, {
+		const url = updateQueryStringParameters(YOUTUBE_SEARCH_URL, {
 			part: 'snippet',
 			q: channelName,
 			type: 'channel',
 			key: GG_API_KEY,
 		});
-		const response = await fetch(url, {
-			method: 'GET',
-			headers: {
-				'Content-Type': 'application/json',
-			}
-		});
-		if (!response.ok) {
-			throw new Error(`HTTP error! status: ${response.status}`);
-		}
-		const json = await response.json();
-		const channelItems = filterId(json);
-		channels = [...channels, ...channelItems]
-
+		const json = await fetchJson(url);
+		return filterId(json);
 	} catch (error) {
 		console.error(error);
+		return [];
 	}
-	return channels;
 }
 
 export async function getChannelInfo(channelId: string): Promise<{ id: string; name: string; thumbnail: string } | null> {
-	const gg_url = "https://www.googleapis.com/youtube/v3/channels";
 	try {
-		let url = updateQueryStringParameters(gg_url, {
+		const url = updateQueryStringParameters(YOUTUBE_CHANNELS_URL, {
 			part: 'snippet',
 			id: channelId,
 			key: GG_API_KEY,
 		});
-		const response = await fetch(url, {
-			method: 'GET',
-			headers: {
-				'Content-Type': 'application/json',
-			}
-		});
-		if (!response.ok) {
-			throw new Error(`HTTP error! status: ${response.status}`);
-		}
-		const json = await response.json();
-		if (json.items && json.items.length > 0) {
-			const item = json.items[0];
+		const json = await fetchJson(url);
+		const root = asRecord(json);
+		const rawItems = root?.items;
+		if (!Array.isArray(rawItems)) return null;
+
+		for (const rawItem of rawItems) {
+			const item = asRecord(rawItem);
+			const snippet = asRecord(item?.snippet);
+			if (!item || !snippet) continue;
+
+			const thumbnails = asRecord(snippet.thumbnails);
+			const medium = asRecord(thumbnails?.medium);
+			const defaultThumbnail = asRecord(thumbnails?.default);
+
 			return {
-				id: item.id,
-				name: item.snippet.title,
-				thumbnail: item.snippet.thumbnails?.medium?.url || item.snippet.thumbnails?.default?.url || '',
+				id: getString(item.id),
+				name: getString(snippet.title),
+				thumbnail: getString(medium?.url) || getString(defaultThumbnail?.url) || '',
 			};
 		}
 		return null;
@@ -154,64 +241,27 @@ export async function getChannelInfo(channelId: string): Promise<{ id: string; n
 		return null;
 	}
 }
-function normalizeHolodexLive(json: any, savedChannels: Channel[]): LiveChannelItem[] {
-	if (!Array.isArray(json)) return [];
 
-	const savedById = new Map(savedChannels.map((channel) => [channel.id, channel]));
-	const items: LiveChannelItem[] = [];
+function filterId(json: unknown): ChannelSearchItem[] {
+	const items: ChannelSearchItem[] = [];
+	const root = asRecord(json);
+	const rawItems = root?.items;
+	if (!Array.isArray(rawItems)) return items;
 
-	for (const video of json) {
-		if (!video || typeof video.id !== 'string' || !video.id.trim()) continue;
-		if (video.status && video.status !== 'live') continue;
+	for (const rawItem of rawItems) {
+		const item = asRecord(rawItem);
+		const snippet = asRecord(item?.snippet);
+		if (!snippet) continue;
 
-		const channelId: string = video.channel_id || video.channel?.id || '';
-		const savedChannel = savedById.get(channelId)
-			|| (channelId ? undefined : savedChannels.length === 1 ? savedChannels[0] : undefined);
+		const thumbnails = asRecord(snippet.thumbnails);
+		const medium = asRecord(thumbnails?.medium);
+		const defaultThumbnail = asRecord(thumbnails?.default);
 
 		items.push({
-			VideoId: video.id,
-			ChannelID: channelId || savedChannel?.id || '',
-			channelTitle: video.channel?.name || savedChannel?.name || '',
-			channelThumbnail: video.channel?.photo || savedChannel?.thumbnail || '',
+			channelTitle: getString(snippet.channelTitle),
+			channelThumbnail: getString(medium?.url) || getString(defaultThumbnail?.url) || '',
+			ChannelIDs: getString(snippet.channelId),
 		});
 	}
-	return items;
-}
-
-function filterData(json: any, savedChannel: Channel): LiveChannelItem[] {
-	const items: LiveChannelItem[] = [];
-	if (!Array.isArray(json?.items)) return items;
-
-	json.items.forEach((item: any) => {
-		if (item?.snippet && item.snippet.liveBroadcastContent === 'live') {
-			const videoId = item.id?.videoId;
-			if (typeof videoId !== 'string' || !videoId.trim()) return;
-			items.push({
-				channelTitle: item.snippet.channelTitle || savedChannel.name || '',
-				channelThumbnail: item.snippet.thumbnails?.medium?.url
-					|| item.snippet.thumbnails?.default?.url
-					|| savedChannel.thumbnail
-					|| '',
-				VideoId: videoId,
-				ChannelID: item.snippet.channelId || savedChannel.id || '',
-			});
-		}
-	});
-	return items;
-}
-function filterId(json: any): Array<any> {
-	let items: Array<any> = [];
-	if (!Array.isArray(json?.items)) return items;
-	json.items.forEach((item: any) => {
-		if (item?.snippet) {
-			items.push({
-				channelTitle: item.snippet.channelTitle,
-				channelThumbnail: item.snippet.thumbnails?.medium?.url
-					|| item.snippet.thumbnails?.default?.url
-					|| '',
-				ChannelIDs: item.snippet.channelId
-			});
-		}
-	});
 	return items;
 }
