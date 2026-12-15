@@ -50,19 +50,28 @@ function MagnifierIcon({
     size?: number;
     color?: string;
 }) {
-    const circleSize = size * 0.64;
-    const stroke = Math.max(1.5, size * 0.1);
+    const diameter = size * 0.64;
+    const radius = diameter / 2;
+    const stroke = Math.max(1.5, size * 0.095);
+    const handleLength = size * 0.3;
+    const overlap = stroke * 0.35;
+    const handleBoxLength = handleLength + overlap;
+    const diagonal = Math.SQRT1_2;
+    const extent = radius + (radius + handleLength + stroke * 0.5) * diagonal;
+    const offset = (size - extent) / 2;
+    const center = offset + radius;
+    const handleMidpoint = center + (radius + (handleLength - overlap) / 2) * diagonal;
 
     return (
         <View style={{ width: size, height: size }} pointerEvents="none">
             <View
                 style={{
                     position: 'absolute',
-                    top: 0,
-                    left: 0,
-                    width: circleSize,
-                    height: circleSize,
-                    borderRadius: circleSize / 2,
+                    top: offset,
+                    left: offset,
+                    width: diameter,
+                    height: diameter,
+                    borderRadius: radius,
                     borderWidth: stroke,
                     borderColor: color,
                 }}
@@ -70,12 +79,12 @@ function MagnifierIcon({
             <View
                 style={{
                     position: 'absolute',
+                    top: handleMidpoint - handleBoxLength / 2,
+                    left: handleMidpoint - stroke / 2,
                     width: stroke,
-                    height: size * 0.4,
+                    height: handleBoxLength,
                     borderRadius: stroke / 2,
                     backgroundColor: color,
-                    right: size * 0.1,
-                    bottom: size * 0.02,
                     transform: [{ rotate: '-45deg' }],
                 }}
             />
