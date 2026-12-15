@@ -19,6 +19,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: build-and-release-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   BUN_VERSION: '1.4.5'
   NODE_VERSION: '22'
@@ -27,6 +31,7 @@ jobs:
   validate:
     name: Validate
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -47,12 +52,16 @@ jobs:
       - name: TypeScript check
         run: bun run typecheck
 
+      - name: Run unit tests
+        run: bun test
+
       - name: Expo Doctor
         run: bunx expo-doctor
 
   build-web:
     name: Build Web
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     needs: validate
     steps:
       - name: Checkout repository
@@ -72,6 +81,8 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Write .env for build
+        # Opt-in only: secrets are embedded into public release artifacts.
+        if: vars.INJECT_BUILD_SECRETS == 'true'
         env:
           GG_API_KEY: ${{ secrets.GG_API_KEY }}
           HOLODEX_API_KEY: ${{ secrets.HOLODEX_API_KEY }}
@@ -101,6 +112,7 @@ jobs:
   build-android:
     name: Build Android APK
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     needs: validate
     steps:
       - name: Checkout repository
@@ -134,6 +146,8 @@ jobs:
           packages: 'platform-tools platforms;android-36 build-tools;36.0.0 ndk;27.1.12297006 cmake;3.30.5'
 
       - name: Write .env for build
+        # Opt-in only: secrets are embedded into public release artifacts.
+        if: vars.INJECT_BUILD_SECRETS == 'true'
         env:
           GG_API_KEY: ${{ secrets.GG_API_KEY }}
           HOLODEX_API_KEY: ${{ secrets.HOLODEX_API_KEY }}
@@ -177,6 +191,7 @@ jobs:
   release:
     name: Create GitHub Release
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     needs: [build-android, build-web]
     permissions:
       contents: write
@@ -220,7 +235,6 @@ jobs:
           tag_name: ${{ steps.version.outputs.tag_name }}
           target_commitish: ${{ github.sha }}
           name: Release ${{ steps.version.outputs.tag_name }}
-          generate_release_notes: true
           body: |
             ## Vlive ${{ steps.version.outputs.tag_name }}
 
@@ -232,9 +246,13 @@ jobs:
 
             ### Installation
             **Android:** Download and install the APK on an ARMv8 / arm64-v8a Android device.
-            The APK is built for arm64-v8a only, is signed with the debug keystore,
-            and is intended for sideloading/testing only (not an app store build).
-            This project does not distribute via an app store.
+            The APK is built for arm64-v8a only, is debug-signed (the debug variant uses a
+            debug keystore; the release-profile variant uses the debug keystore bundled in
+            the Expo Android template, which is stable across CI builds), and is intended
+            for sideloading/testing only (not an app store build). This project does not
+            distribute via an app store. In-place updates normally work; uninstall first only
+            if the signing keystore changes (for example a different Expo template or a real
+            release keystore).
           files: |
             artifacts/android/*.apk
             artifacts/web/web-build.zip
