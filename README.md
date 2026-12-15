@@ -1,0 +1,131 @@
+# Vlive
+
+A React Native / Expo app for tracking live channels and controlling home PCs.
+
+## Features
+
+- **Live channels feed** — shows currently live streams from saved YouTube channels via the Holodex and YouTube Data APIs, with pull-to-refresh.
+- **Channel management** — save channels as Holodex or YouTube entries in AsyncStorage, view and delete them, and add channels by ID or by search.
+- **Channel search** — search YouTube channels by name and add them to your saved list.
+- **PC Control** — check the online status of a hardcoded list of PCs and send wake requests to a WakePC server. PC names are currently hardcoded in `components/PCControl.tsx` rather than user-configurable in the app.
+- **Cross-platform** — runs on Android, iOS, and web through Expo.
+
+## Tech Stack
+
+- Expo SDK 54 (`expo` ~54.0.37) / React Native 0.81.5
+- React 19.1 and TypeScript 5.9
+- `@react-navigation/drawer` for drawer navigation
+- AsyncStorage (`@react-native-async-storage/async-storage`)
+- `react-native-dotenv` for build-time environment variables
+- Bun as the package manager
+
+## Requirements
+
+- [Bun](https://bun.sh/) (lockfile format: `bun.lockb`)
+- Node.js 22+ if a tool expects `node` on `PATH` (CI explicitly sets up Node 22 for bundling and Gradle)
+- Android Studio / Android SDK for Android builds, or Xcode for iOS builds
+
+## Environment Setup
+
+Environment variables are read at build time from `.env` via `react-native-dotenv`. Copy the example file and fill in your own values:
+
+```bash
+cp .env.example .env
+```
+
+Required variables:
+
+| Variable | Description |
+|----------|-------------|
+| `GG_API_KEY` | Google / YouTube Data API key (channel search, channel info, live status) |
+| `HOLODEX_API_KEY` | Holodex API key (live channels endpoint) |
+| `WAKEPC_SERVER_URL` | Base URL of the WakePC server, without a trailing slash |
+
+`.env` is gitignored — never commit real credentials. `.env.example` contains placeholders only.
+
+> **Credential exposure warning:** `react-native-dotenv` inlines these values into compiled output, so they are extractable from web bundles and Android/iOS binaries. Use restricted, rotatable API keys (not private or broadly privileged keys), and do not publish web bundles, APKs, or other artifacts containing private keys.
+
+## Quick Start
+
+Using Bun:
+
+```bash
+# Install dependencies from the frozen lockfile
+bun install --frozen-lockfile
+
+# Start the Expo development server
+bun start
+
+# Run on Android
+bun run android
+
+# Run on iOS
+bun run ios
+
+# Run in a web browser
+bun run web
+
+# Type-check the project
+bun run typecheck
+```
+
+Do not use `npm` or `yarn` in this repository; `bun.lockb` is the single source of truth for dependencies.
+
+## Scripts
+
+| Script | Command | Description |
+|--------|---------|-------------|
+| `start` | `expo start` | Start the Expo dev server |
+| `android` | `expo run:android` | Build and run the Android app |
+| `ios` | `expo run:ios` | Build and run the iOS app |
+| `web` | `expo start --web` | Start the web dev server |
+| `typecheck` | `tsc --noEmit` | Type-check with TypeScript |
+
+## Project Structure
+
+```text
+.
+├── App.tsx                  # Root component and drawer navigation
+├── components/
+│   ├── drawer/              # Custom drawer navigation
+│   ├── channelList.tsx      # Saved channel list management
+│   ├── inputs.tsx           # Add-by-ID and flush screens
+│   ├── liveChannels.tsx     # Live channels feed
+│   ├── PCCard.tsx           # Per-PC status/wake card
+│   ├── PCControl.tsx        # PC Control screen (hardcoded PC list)
+│   └── search.tsx           # Channel search screen
+├── utils/
+│   ├── fetchChannels.ts     # Holodex and YouTube API calls
+│   ├── pcApi.ts             # WakePC server API calls
+│   ├── Redirect.ts          # Open videos in YouTube
+│   ├── ResponseHelper.ts    # Add/delete channel helpers
+│   └── storage.ts           # AsyncStorage channel persistence
+├── Types/
+│   └── env.d.ts             # `@env` module declarations
+├── assets/                  # Icons, splash images, static assets
+├── .github/workflows/       # CI and release workflows
+├── app.json                 # Expo configuration
+├── eas.json                 # EAS build profiles
+├── babel.config.js          # Babel config (includes react-native-dotenv)
+├── tsconfig.json            # TypeScript config
+├── .env.example             # Environment variable template
+└── package.json             # Dependencies and scripts
+```
+
+## CI and Releases
+
+GitHub Actions workflows live in `.github/workflows/` and use Bun with the frozen lockfile. See [`.github/workflows/README.md`](.github/workflows/README.md) for full details.
+
+- **CI (`ci.yml`)** runs on pushes to `main`/`master`, pull requests targeting `main`/`master`, `v*` tags, and manual dispatch. It runs `bun run typecheck`, `bunx expo-doctor`, and exports the web bundle with `bunx expo export --platform web`.
+- **Build and Release (`build-and-release.yml`)** runs only on `v*` tag pushes and manual dispatch. It exports the web build (packaged as `web-build.zip`) and builds an Android APK with Gradle, then attaches both to a GitHub Release targeting the built commit.
+
+Create a release by pushing a version tag:
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+You can also run the **Build and Release** workflow manually from the Actions tab and choose `development`, `preview`, or `production` as the Android build type. `development` runs `assembleDebug`; both `preview` and `production` run `assembleRelease`. Pushing a tag does not rewrite `app.json` or the generated Android `versionName`/`versionCode` — bump those manually if needed. The release-profile APK uses the debug keystore and is intended for sideloading/testing unless you configure a real release keystore in the Android project.
+
+`GITHUB_TOKEN` is automatic. Optional repository secrets `GG_API_KEY`, `HOLODEX_API_KEY`, and `WAKEPC_SERVER_URL` are only read during tag/manual builds and are written to `.env` at build time. Because those values are embedded in the resulting APK and web zip, use restricted, rotatable keys and treat published artifacts as public.

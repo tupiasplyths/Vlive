@@ -1,5 +1,12 @@
-import { GetChannelIDs } from './storage';
-import { HOLODEX_API_KEY, GG_API_KEY, TWITCH_CLIENT_ID, TWITCH_ACCESS_TOKEN } from '@env';
+import { GetChannelList, type Channel } from './storage';
+import { HOLODEX_API_KEY, GG_API_KEY } from '@env';
+
+export interface LiveChannelItem {
+	VideoId: string;
+	ChannelID: string;
+	channelTitle: string;
+	channelThumbnail: string;
+}
 
 function updateQueryStringParameters(uri: string, params: Record<string, string>): string {
 	let result = uri;
@@ -19,62 +26,69 @@ function updateQueryStringParameters(uri: string, params: Record<string, string>
 	return result;
 }
 
-export async function getLiveChannels() {
-	const channelIDs = await GetChannelIDs();
-	let url = updateQueryStringParameters(
+export async function getLiveChannels(): Promise<LiveChannelItem[]> {
+	const savedChannels = (await GetChannelList()).filter(
+		(channel): channel is Channel => channel.type === 'holodex'
+	);
+	const channelIDs = savedChannels.map((channel) => channel.id).filter(Boolean);
+	if (channelIDs.length === 0) return [];
+
+	const url = updateQueryStringParameters(
 		'https://holodex.net/api/v2/users/live', {
 		channels: channelIDs.join(',')
 	}
 	);
-	var channels: any[] = [];
-	await fetch(url, {
-		method: 'GET',
-		headers: {
-			'Content-Type': 'application/json',
-			'X-APIKEY': HOLODEX_API_KEY,
-		}
-	}).then((response) => response.json())
-		.then((json) => {
-			channels = filterLiveChannels(json);
-		})
-		.catch((error) => {
-			console.error(error);
+
+	try {
+		const response = await fetch(url, {
+			method: 'GET',
+			headers: {
+				'Content-Type': 'application/json',
+				'X-APIKEY': HOLODEX_API_KEY,
+			}
 		});
-	return channels;
+		if (!response.ok) {
+			throw new Error(`HTTP error! status: ${response.status}`);
+		}
+		const json = await response.json();
+		return normalizeHolodexLive(json, savedChannels);
+	} catch (error) {
+		console.error('Error fetching Holodex live channels:', error);
+		return [];
+	}
 }
 
+export async function getChannelOtherLive(): Promise<LiveChannelItem[]> {
+	const savedChannels = (await GetChannelList()).filter(
+		(channel): channel is Channel => channel.type === 'youtube'
+	);
+	const gg_url = "https://www.googleapis.com/youtube/v3/search";
+	const items: LiveChannelItem[] = [];
 
-
-export async function getChannelOtherLive() {
-	const channels = await GetChannelIDs();
-	console.log(channels);
-	const gg_url = "https://www.googleapis.com/youtube/v3/search"
-	var items: any[] = [];
-	try {
-		for (const channelname of channels) {
-			let url = updateQueryStringParameters(gg_url, {
+	for (const channel of savedChannels) {
+		try {
+			const url = updateQueryStringParameters(gg_url, {
 				part: 'snippet',
-				channelId: channelname,
+				channelId: channel.id,
 				type: 'video',
 				eventType: 'live',
 				key: GG_API_KEY,
 			});
-			console.log(GG_API_KEY);
 			const response = await fetch(url, {
 				method: 'GET',
 				headers: {
 					'Content-Type': 'application/json',
 				}
-			})
+			});
 			if (!response.ok) {
 				throw new Error(`HTTP error! status: ${response.status}`);
 			}
 			const json = await response.json();
-			const channelItems = filterData(json);
-			items = [...items, ...channelItems];
+			const channelItems = filterData(json, channel);
+			items.push(...channelItems);
+		} catch (error) {
+			console.error(`Error fetching live status for channel ${channel.id}:`, error);
 		}
-	} catch (error) {
-		console.error(error);
 	}
 	return items;
 }
@@ -94,7 +108,10 @@ export async function getChannelID(channelName: string) {
 			headers: {
 				'Content-Type': 'application/json',
 			}
-		})
+		});
+		if (!response.ok) {
+			throw new Error(`HTTP error! status: ${response.status}`);
+		}
 		const json = await response.json();
 		const channelItems = filterId(json);
 		channels = [...channels, ...channelItems]
@@ -137,53 +154,46 @@ export async function getChannelInfo(channelId: string): Promise<{ id: string; n
 		return null;
 	}
 }
-export async function getTwitchLiveStatus(channelName: string) {
-	const tw_url = "https://api.twitch.tv/helix/streams"
-	var channels: any[] = [];
-	try {
-		let url = updateQueryStringParameters(tw_url, {
-			user_id: channelName,
-			type: 'channel',
+function normalizeHolodexLive(json: any, savedChannels: Channel[]): LiveChannelItem[] {
+	if (!Array.isArray(json)) return [];
+
+	const savedById = new Map(savedChannels.map((channel) => [channel.id, channel]));
+	const items: LiveChannelItem[] = [];
+
+	for (const video of json) {
+		if (!video || typeof video.id !== 'string' || !video.id.trim()) continue;
+		if (video.status && video.status !== 'live') continue;
+
+		const channelId: string = video.channel_id || video.channel?.id || '';
+		const savedChannel = savedById.get(channelId)
+			|| (channelId ? undefined : savedChannels.length === 1 ? savedChannels[0] : undefined);
+
+		items.push({
+			VideoId: video.id,
+			ChannelID: channelId || savedChannel?.id || '',
+			channelTitle: video.channel?.name || savedChannel?.name || '',
+			channelThumbnail: video.channel?.photo || savedChannel?.thumbnail || '',
 		});
-		const response = await fetch(url, {
-			method: 'GET',
-			headers: {
-				'Content-Type': 'application/json',
-				'Client-ID': TWITCH_CLIENT_ID,
-				'Authorization': `Bearer ${TWITCH_ACCESS_TOKEN}`,
-			}
-		})
-		const json = await response.json();
-		const channelItems = filterId(json);
-		channels = [...channels, ...channelItems]
-
-	} catch (error) {
-		console.error(error);
 	}
-	return channels;
+	return items;
 }
 
-function filterLiveChannels(json: any): Array<any> {
-	let channels: Array<any> = [];
-	for (let i = 0; i < json.length; i++) {
-		if (json[i].status === "live") {
-			channels.push(json[i]);
-		}
-	}
-	return channels;
-}
-function filterData(json: any): Array<any> {
-	let items: Array<any> = [];
-	json.items.forEach(item => {
-		if (item.snippet && item.snippet.liveBroadcastContent === 'live') {
+function filterData(json: any, savedChannel: Channel): LiveChannelItem[] {
+	const items: LiveChannelItem[] = [];
+	if (!Array.isArray(json?.items)) return items;
+
+	json.items.forEach((item: any) => {
+		if (item?.snippet && item.snippet.liveBroadcastContent === 'live') {
+			const videoId = item.id?.videoId;
+			if (typeof videoId !== 'string' || !videoId.trim()) return;
 			items.push({
-				liveBroadcastContent: item.snippet.liveBroadcastContent,
-				channelTitle: item.snippet.channelTitle,
+				channelTitle: item.snippet.channelTitle || savedChannel.name || '',
 				channelThumbnail: item.snippet.thumbnails?.medium?.url
 					|| item.snippet.thumbnails?.default?.url
+					|| savedChannel.thumbnail
 					|| '',
-				VideoId: item.id.videoId,
-				ChannelID: item.snippet.channelId,
+				VideoId: videoId,
+				ChannelID: item.snippet.channelId || savedChannel.id || '',
 			});
 		}
 	});
@@ -191,8 +201,9 @@ function filterData(json: any): Array<any> {
 }
 function filterId(json: any): Array<any> {
 	let items: Array<any> = [];
-	json.items.forEach(item => {
-		if (item.snippet) {
+	if (!Array.isArray(json?.items)) return items;
+	json.items.forEach((item: any) => {
+		if (item?.snippet) {
 			items.push({
 				channelTitle: item.snippet.channelTitle,
 				channelThumbnail: item.snippet.thumbnails?.medium?.url

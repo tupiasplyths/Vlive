@@ -1,14 +1,12 @@
-import { View, Text, FlatList,TouchableOpacity,Image ,StyleSheet,ScrollView, RefreshControl} from 'react-native';
+import { View, Text, FlatList,TouchableOpacity,Image ,StyleSheet, RefreshControl} from 'react-native';
 import { useState,useCallback } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
-import { getLiveChannels } from '../utils/fetchChannels';
-import { GetChannelIDs } from '../utils/storage';
-import { getChannelOtherLive } from '../utils/fetchChannels';
+import { getLiveChannels, getChannelOtherLive, type LiveChannelItem } from '../utils/fetchChannels';
 import { openYouTubeVideo } from '../utils/Redirect';
 import { handleDelete } from '../utils/ResponseHelper';
 
 const LiveChannels = (): React.JSX.Element => {
-	 const renderChannelItem = ({ item }: { item: any }) => ( 
+	 const renderChannelItem = ({ item }: { item: LiveChannelItem }) => (
         <View style={styles.channelItemContainer}> 
             <TouchableOpacity
                 style={styles.channelTouchableArea} 
@@ -34,16 +32,31 @@ const LiveChannels = (): React.JSX.Element => {
         </View>
     );
 	const [refreshing, setRefreshing] = useState(false);
-	const [channels, setChannels] = useState([]);
-	const [items, setOtherLive] = useState<any[]>([]);
+	const [items, setOtherLive] = useState<LiveChannelItem[]>([]);
 	const loadData = useCallback(async () => {
         setRefreshing(true);
         try {
-            const otherLiveData = await getChannelOtherLive(); 
-			const uniqueData = otherLiveData.filter((item, index, self) => 
-                index === self.findIndex(t => t.ChannelID === item.ChannelID)
+            const [holodexResult, youtubeResult] = await Promise.allSettled([
+                getLiveChannels(),
+                getChannelOtherLive(),
+            ]);
+            if (holodexResult.status === 'rejected') {
+                console.error("Lỗi khi tải dữ liệu Holodex:", holodexResult.reason);
+            }
+            if (youtubeResult.status === 'rejected') {
+                console.error("Lỗi khi tải dữ liệu YouTube:", youtubeResult.reason);
+            }
+            const holodexData = holodexResult.status === 'fulfilled' ? holodexResult.value : [];
+            const youtubeData = youtubeResult.status === 'fulfilled' ? youtubeResult.value : [];
+            const combined = [...holodexData, ...youtubeData];
+            const uniqueData = combined.filter((item, index, self) =>
+                index === self.findIndex((t) =>
+                    item.VideoId
+                        ? t.VideoId === item.VideoId
+                        : !t.VideoId && t.ChannelID === item.ChannelID
+                )
             );
-            setOtherLive(uniqueData);        
+            setOtherLive(uniqueData);
 		} catch (error) {
             console.error("Lỗi khi tải dữ liệu:", error);
         } finally {
@@ -61,7 +74,7 @@ const LiveChannels = (): React.JSX.Element => {
             <FlatList
                 data={items}
                 renderItem={renderChannelItem}
-                keyExtractor={(item, index) => item.ChannelID || `channel-${index}`} 
+                keyExtractor={(item, index) => item.VideoId || `video-${index}`}
                 refreshControl={
                     <RefreshControl
                         refreshing={refreshing}
@@ -69,7 +82,6 @@ const LiveChannels = (): React.JSX.Element => {
                     />
                 }
             />
-            {}
         </View>
 	)
 } 
