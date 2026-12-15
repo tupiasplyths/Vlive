@@ -256,9 +256,9 @@ const styles = StyleSheet.create({
 	  elevation: 2,
 	},
 	thumbnail: {
-	  width: 64,
-	  height: 64,
-	  borderRadius: 32,
+	  width: 128,
+	  height: 72,
+	  borderRadius: 8,
 	},
 	channelInfo: {
 	  flex: 1,
