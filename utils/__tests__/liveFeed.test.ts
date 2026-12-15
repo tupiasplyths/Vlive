@@ -1,3 +1,4 @@
+/// <reference types="bun-types" />
 import { describe, expect, test } from 'bun:test';
 import {
 	dedupeLiveItems,
@@ -53,6 +54,53 @@ describe('normalizeHolodexLive', () => {
 		);
 
 		expect(result.map((item) => item.VideoId)).toEqual(['live-video']);
+	});
+
+	test('resolves channel_id null from nested channel.id and rejects upcoming videos', () => {
+		const result = normalizeHolodexLive(
+			[
+				{
+					id: 'live-video',
+					status: 'live',
+					channel_id: null,
+					channel: {
+						id: 'UC1',
+						name: 'Nested Name',
+						photo: 'https://example.com/nested.jpg',
+					},
+				},
+				{
+					id: 'upcoming-video',
+					status: 'upcoming',
+					channel_id: null,
+					channel: {
+						id: 'UC1',
+						name: 'Nested Name',
+						photo: 'https://example.com/nested.jpg',
+					},
+				},
+				{
+					id: 'past-video',
+					status: 'past',
+					channel_id: null,
+					channel: {
+						id: 'UC1',
+						name: 'Nested Name',
+						photo: 'https://example.com/nested.jpg',
+					},
+				},
+			],
+			[savedChannel]
+		);
+
+		expect(result).toEqual([
+			{
+				VideoId: 'live-video',
+				ChannelID: 'UC1',
+				channelTitle: 'Nested Name',
+				channelThumbnail: 'https://example.com/nested.jpg',
+			},
+		]);
 	});
 
 	test('returns [] for malformed json', () => {
