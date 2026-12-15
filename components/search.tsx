@@ -491,6 +491,7 @@ const styles = StyleSheet.create({
     },
     fieldLabel: {
         fontSize: 11,
+        lineHeight: 14,
         fontWeight: '700',
         letterSpacing: 0.8,
         color: '#6B7280',
@@ -534,6 +535,7 @@ const styles = StyleSheet.create({
     },
     platformButtonText: {
         fontSize: 14,
+        lineHeight: 18,
         fontWeight: '600',
         color: '#6B7280',
     },
@@ -615,6 +617,7 @@ const styles = StyleSheet.create({
     searchButtonText: {
         color: '#FFFFFF',
         fontSize: 15,
+        lineHeight: 20,
         fontWeight: '700',
     },
     errorBanner: {
@@ -659,6 +662,7 @@ const styles = StyleSheet.create({
     },
     loadingText: {
         fontSize: 14,
+        lineHeight: 20,
         fontWeight: '500',
         color: '#6B7280',
     },
@@ -677,10 +681,10 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         marginBottom: 12,
-        paddingHorizontal: 2,
     },
     resultsTitle: {
         fontSize: 15,
+        lineHeight: 20,
         fontWeight: '700',
         color: '#111827',
     },
@@ -696,6 +700,7 @@ const styles = StyleSheet.create({
     },
     resultsCountText: {
         fontSize: 12,
+        lineHeight: 14,
         fontWeight: '700',
         color: '#4338CA',
     },
@@ -703,6 +708,7 @@ const styles = StyleSheet.create({
         flex: 1,
         marginLeft: 8,
         fontSize: 13,
+        lineHeight: 18,
         color: '#6B7280',
     },
     channelCard: {
@@ -712,7 +718,8 @@ const styles = StyleSheet.create({
         borderWidth: 1,
         borderColor: '#E5E7EB',
         borderRadius: 14,
-        padding: 12,
+        paddingVertical: 12,
+        paddingHorizontal: 16,
         marginBottom: 10,
     },
     avatar: {
@@ -749,6 +756,7 @@ const styles = StyleSheet.create({
     channelId: {
         marginTop: 3,
         fontSize: 12,
+        lineHeight: 16,
         color: '#9CA3AF',
     },
     addButton: {
@@ -775,6 +783,7 @@ const styles = StyleSheet.create({
     addButtonText: {
         color: '#FFFFFF',
         fontSize: 14,
+        lineHeight: 18,
         fontWeight: '700',
     },
     addButtonTextAdded: {
@@ -798,6 +807,7 @@ const styles = StyleSheet.create({
     },
     emptyTitle: {
         fontSize: 18,
+        lineHeight: 24,
         fontWeight: '700',
         color: '#111827',
         marginBottom: 6,
