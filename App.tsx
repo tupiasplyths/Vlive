@@ -43,7 +43,7 @@ export default function App() {
 	return (
 	<GestureHandlerRootView style={{ flex: 1 }}>
 		<NavigationContainer>
-			<Drawer.Navigator>
+			<Drawer.Navigator id="drawer">
 				<Drawer.Screen name="Home" component={HomeScreenWithRefresh} />
 				<Drawer.Screen name="My Channels" component={ChannelList} />
 				<Drawer.Screen name="Search Channel" component={Search} />
