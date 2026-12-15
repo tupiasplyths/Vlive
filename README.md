@@ -117,7 +117,7 @@ Do not use `npm` or `yarn` in this repository; `bun.lockb` is the single source 
 GitHub Actions workflows live in `.github/workflows/` and use Bun with the frozen lockfile. See [`.github/workflows/README.md`](.github/workflows/README.md) for full details.
 
 - **CI (`ci.yml`)** runs on pushes to `main`/`master`, pull requests targeting `main`/`master`, `v*` tags, and manual dispatch. It runs `bun run typecheck`, `bunx expo-doctor`, and exports the web bundle with `bunx expo export --platform web`.
-- **Build and Release (`build-and-release.yml`)** runs only on `v*` tag pushes and manual dispatch. It exports the web build (packaged as `web-build.zip`) and builds an Android APK with Gradle, then attaches both to a GitHub Release targeting the built commit.
+- **Build and Release (`build-and-release.yml`)** runs only on `v*` tag pushes and manual dispatch. It exports the web build (packaged as `web-build.zip`) and builds an Android APK for **arm64-v8a (ARMv8) only** with Gradle, then attaches both to a GitHub Release targeting the built commit. The APK is published to the GitHub Releases page; it is debug-signed/sideloadable and is not distributed through an app store (no Play Store signing or store release is configured).
 
 Create a release by pushing a version tag:
 
@@ -126,6 +126,6 @@ git tag v1.0.0
 git push origin v1.0.0
 ```
 
-You can also run the **Build and Release** workflow manually from the Actions tab and choose `development`, `preview`, or `production` as the Android build type. `development` runs `assembleDebug`; both `preview` and `production` run `assembleRelease`. Pushing a tag does not rewrite `app.json` or the generated Android `versionName`/`versionCode` — bump those manually if needed. The release-profile APK uses the debug keystore and is intended for sideloading/testing unless you configure a real release keystore in the Android project.
+You can also run the **Build and Release** workflow manually from the Actions tab and choose `development`, `preview`, or `production` as the Android build type. `development` runs `assembleDebug` and produces `vlive-arm64-v8a-debug.apk`; `preview` and `production` are equivalent, both running `assembleRelease` and producing `vlive-arm64-v8a-release-profile.apk`. Both builds pass `-PreactNativeArchitectures=arm64-v8a`, so every produced APK targets arm64-v8a (ARMv8) only. Pushing a tag does not rewrite `app.json` or the generated Android `versionName`/`versionCode` — bump those manually if needed. The APK is signed with the debug keystore and is intended for sideloading/testing on ARMv8 devices; it is published to GitHub Releases, not an app store. Configure a real release keystore only if you later decide to distribute it through a store.
 
 `GITHUB_TOKEN` is automatic. Optional repository secrets `GG_API_KEY`, `HOLODEX_API_KEY`, and `WAKEPC_SERVER_URL` are only read during tag/manual builds and are written to `.env` at build time. Because those values are embedded in the resulting APK and web zip, use restricted, rotatable keys and treat published artifacts as public.
