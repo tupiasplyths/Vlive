@@ -27,14 +27,14 @@ It does not trigger on branch pushes or pull requests. Because workflows are ind
 **Jobs:**
 1. **Validate** — sets up Node 22 and Bun, runs `bun install --frozen-lockfile`, `bun run typecheck`, and `bunx expo-doctor`.
 2. **Build Web** — depends on `validate`; sets up Node 22 and Bun, writes `.env` from optional secrets, exports the web bundle with `bunx expo export --platform web`, packages `dist/` as a single `web-build.zip`, and uploads it as the `web-build` artifact.
-3. **Build Android APK** — depends on `validate`; sets up Node 22, Bun, Java 17, and the Android SDK (compileSdk 36, build-tools 36.0.0, and NDK 27.1.12297006 from `node_modules/react-native/gradle/libs.versions.toml`; CMake 3.30.5 from `node_modules/react-native/ReactAndroid/build.gradle.kts`). It runs `bunx expo prebuild --platform android --clean --no-install` before Gradle, then builds:
-   - `development` → `./gradlew assembleDebug`
-   - `preview` / `production` → `./gradlew assembleRelease`
+3. **Build Android APK** — depends on `validate`; sets up Node 22, Bun, Java 17, and the Android SDK (compileSdk 36, build-tools 36.0.0, and NDK 27.1.12297006 from `node_modules/react-native/gradle/libs.versions.toml`; CMake 3.30.5 from `node_modules/react-native/ReactAndroid/build.gradle.kts`). It runs `bunx expo prebuild --platform android --clean --no-install` before Gradle, then builds **arm64-v8a (ARMv8) only** by passing `-PreactNativeArchitectures=arm64-v8a` (the `reactNativeArchitectures` project property defined by `@react-native/gradle-plugin`'s `PropertyUtils.kt`) to both debug and release paths:
+   - `development` → `./gradlew assembleDebug -PreactNativeArchitectures=arm64-v8a` → `vlive-arm64-v8a-debug.apk`
+   - `preview` / `production` → `./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a` → `vlive-arm64-v8a-release-profile.apk`
 
-   The APK is uploaded as the `android-apk` artifact. Build steps are not marked `continue-on-error`, so failures fail the job.
+   The APK is uploaded as the `android-apk` artifact from `artifacts/android/`. Build steps are not marked `continue-on-error`, so failures fail the job.
 
-   **Signing/version caveats:** the generated Android project signs release builds with the debug keystore, so the release-profile APK is debug-signed and intended for sideloading/testing unless a real release keystore is configured. `preview` and `production` both run `assembleRelease`. Pushing a tag does not rewrite `app.json` or the generated Android `versionName`/`versionCode`; bump them manually if needed.
-4. **Create GitHub Release** — runs after validation and both builds succeed, downloads the APK and `web-build.zip`, and creates a GitHub Release targeting the built commit (`target_commitish: github.sha`). `fail_on_unmatched_files: true` makes missing APK or web zip assets fail the release. Tag pushes create a normal release; manual dispatch creates a prerelease tagged `v<package version>-build-<run number>`.
+   **Signing/version caveats:** Android APKs are built for **arm64-v8a (ARMv8) only**, are debug-signed (sideloadable), and are not store-distributed (no Play Store release or store signing is configured). The generated Android project signs release-profile builds with the debug keystore, so the release-profile APK is for sideloading/testing unless you configure a real release keystore. `preview` and `production` are equivalent and both run `assembleRelease`. Pushing a tag does not rewrite `app.json` or the generated Android `versionName`/`versionCode`; bump them manually if needed.
+4. **Create GitHub Release** — runs after validation and both builds succeed, downloads the APK and `web-build.zip`, and creates a GitHub Release targeting the built commit (`target_commitish: github.sha`). `fail_on_unmatched_files: true` makes missing APK or web zip assets fail the release. Tag pushes create a normal release; manual dispatch creates a prerelease tagged `v<package version>-build-<run number>`. The arm64-v8a APK is attached to the GitHub Releases page.
 
 ### `opencode.yml` — OpenCode
 
@@ -72,18 +72,18 @@ git tag v1.0.0
 git push origin v1.0.0
 ```
 
-This runs the Build and Release workflow: exports and zips the web build, builds the Android APK, and publishes a GitHub Release with `android-apk` and `web-build.zip` attached.
+This runs the Build and Release workflow: exports and zips the web build, builds the arm64-v8a-only Android APK with Gradle, and publishes a GitHub Release with the APK and `web-build.zip` attached.
 
 ### Manual build / release
 1. Go to **Actions → Build and Release → Run workflow**.
-2. Choose a branch and a `build_type` (`development` builds a debug APK; `preview`/`production` build a release-profile APK with the debug keystore).
-3. The workflow builds the artifacts and creates a prerelease tagged `v<package version>-build-<run number>` targeting the workflow commit.
+2. Choose a branch and a `build_type` (`development` builds `vlive-arm64-v8a-debug.apk`; `preview`/`production` build `vlive-arm64-v8a-release-profile.apk`, both for arm64-v8a only with the debug keystore).
+3. The workflow builds the artifacts and creates a prerelease tagged `v<package version>-build-<run number>` targeting the workflow commit, publishing the APK to the GitHub Releases page.
 
 ## Build Outputs
 
 | Platform | Workflow artifact | Release asset |
 |----------|-------------------|---------------|
-| Android | `android-apk` (`*.apk`) | `.apk` attached to GitHub Release |
+| Android (arm64-v8a / ARMv8 only, debug-signed, sideloadable) | `android-apk` (`vlive-arm64-v8a-debug.apk` or `vlive-arm64-v8a-release-profile.apk`) | APK attached to GitHub Release |
 | Web | `web-preview` (CI only, `dist/`) | `web-build.zip` (from Build and Release) |
 
 ## Troubleshooting

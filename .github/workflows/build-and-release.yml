@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       build_type:
-        description: 'Android build type'
+        description: 'Android build type (development = debug APK; preview/production = release-profile APK)'
         required: true
         default: 'preview'
         type: choice
@@ -149,18 +149,28 @@ jobs:
         env:
           BUILD_TYPE: ${{ github.event.inputs.build_type || 'preview' }}
         run: |
+          # Property verified in node_modules/@react-native/gradle-plugin:
+          # PropertyUtils.kt defines REACT_NATIVE_ARCHITECTURES = "reactNativeArchitectures",
+          # the project property that controls React Native's Gradle ABI filter.
           cd android
           if [ "$BUILD_TYPE" = "development" ]; then
-            ./gradlew assembleDebug --no-daemon
+            ./gradlew assembleDebug -PreactNativeArchitectures=arm64-v8a --no-daemon
+            APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+            APK_NAME="vlive-arm64-v8a-debug.apk"
           else
-            ./gradlew assembleRelease --no-daemon
+            ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon
+            APK_PATH="app/build/outputs/apk/release/app-release.apk"
+            APK_NAME="vlive-arm64-v8a-release-profile.apk"
           fi
+          test -f "$APK_PATH"
+          mkdir -p ../artifacts/android
+          cp "$APK_PATH" "../artifacts/android/$APK_NAME"
 
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
           name: android-apk
-          path: android/app/build/outputs/apk/**/*.apk
+          path: artifacts/android/*.apk
           retention-days: 7
           if-no-files-found: error
 
@@ -217,16 +227,16 @@ jobs:
             Automated build from commit `${{ github.sha }}`.
 
             ### Downloads
-            - Android APK: attached below
+            - Android APK (arm64-v8a / ARMv8 only): `vlive-arm64-v8a-debug.apk` or `vlive-arm64-v8a-release-profile.apk`
             - Web build: `web-build.zip`
 
             ### Installation
-            **Android:** Download and install the APK on your Android device.
-            The release-profile APK is signed with the debug keystore and is
-            intended for sideloading/testing unless a real release keystore is
-            configured in the Android project.
+            **Android:** Download and install the APK on an ARMv8 / arm64-v8a Android device.
+            The APK is built for arm64-v8a only, is signed with the debug keystore,
+            and is intended for sideloading/testing only (not an app store build).
+            This project does not distribute via an app store.
           files: |
-            artifacts/android/**/*.apk
+            artifacts/android/*.apk
             artifacts/web/web-build.zip
           fail_on_unmatched_files: true
           draft: false
