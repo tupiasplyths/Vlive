@@ -1,7 +1,13 @@
 import { View, Text, FlatList,TouchableOpacity,Image ,StyleSheet, RefreshControl} from 'react-native';
 import { useState,useCallback,useEffect,useRef } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
-import { getLiveChannels, getChannelOtherLive, type LiveChannelItem } from '../utils/fetchChannels';
+import {
+	getLiveChannels,
+	getChannelOtherLive,
+	formatMissingApiKeysMessage,
+	isLiveFeedConfigurationError,
+	type LiveChannelItem,
+} from '../utils/fetchChannels';
 import { dedupeLiveItems } from '../utils/liveFeed';
 import { openYouTubeVideo } from '../utils/Redirect';
 import { handleDelete } from '../utils/ResponseHelper';
@@ -46,13 +52,21 @@ const LiveChannels = (): React.JSX.Element => {
 			if (!isCurrentRequest()) return;
 
 			const failedSources: string[] = [];
+			const missingKeys = new Set<string>();
+			const recordFailure = (source: string, reason: unknown) => {
+				if (isLiveFeedConfigurationError(reason)) {
+					reason.missingKeys.forEach((key) => missingKeys.add(key));
+				} else {
+					failedSources.push(source);
+				}
+			};
 			if (holodexResult.status === 'rejected') {
 				console.error("Lỗi khi tải dữ liệu Holodex:", holodexResult.reason);
-				failedSources.push('Holodex');
+				recordFailure('Holodex', holodexResult.reason);
 			}
 			if (youtubeResult.status === 'rejected') {
 				console.error("Lỗi khi tải dữ liệu YouTube:", youtubeResult.reason);
-				failedSources.push('YouTube');
+				recordFailure('YouTube', youtubeResult.reason);
 			}
 
 			const holodexData =
@@ -63,11 +77,16 @@ const LiveChannels = (): React.JSX.Element => {
 				youtubeResult.status === 'fulfilled' ? youtubeResult.value.failedCount : 0;
 
 			setOtherLive(dedupeLiveItems([...holodexData, ...youtubeData]));
-			setError(
-				failedSources.length > 0
-					? `Couldn't load live channels from ${failedSources.join(' and ')}. Pull down to try again.`
-					: null
-			);
+			const errorMessages: string[] = [];
+			if (missingKeys.size > 0) {
+				errorMessages.push(formatMissingApiKeysMessage(Array.from(missingKeys)));
+			}
+			if (failedSources.length > 0) {
+				errorMessages.push(
+					`Couldn't load live channels from ${failedSources.join(' and ')}. Pull down to try again.`
+				);
+			}
+			setError(errorMessages.length > 0 ? errorMessages.join(' ') : null);
 			setWarning(
 				youtubeFailedCount > 0
 					? `Couldn't load ${youtubeFailedCount} YouTube channel${youtubeFailedCount === 1 ? '' : 's'}. Pull down to try again.`
@@ -128,8 +147,8 @@ const LiveChannels = (): React.JSX.Element => {
                 </View>
             )}
             {warning && (
-                <View style={styles.errorContainer}>
-                    <Text style={styles.errorText}>{warning}</Text>
+                <View style={styles.warningContainer}>
+                    <Text style={styles.warningText}>{warning}</Text>
                 </View>
             )}
             <FlatList
@@ -267,6 +286,16 @@ const styles = StyleSheet.create({
 	},
 	errorText: {
 	  color: '#cc0000',
+	  textAlign: 'center',
+	},
+	warningContainer: {
+	  padding: 16,
+	  backgroundColor: '#fff4e0',
+	  borderRadius: 8,
+	  marginBottom: 16,
+	},
+	warningText: {
+	  color: '#b45309',
 	  textAlign: 'center',
 	},
 	emptyText: {

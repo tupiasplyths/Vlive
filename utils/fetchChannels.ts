@@ -1,7 +1,9 @@
 import { GetChannelList, type Channel } from './storage';
 import { HOLODEX_API_KEY, GG_API_KEY } from '@env';
 import {
+	asRecord,
 	filterYouTubeLiveItems,
+	getString,
 	normalizeHolodexLive,
 	type LiveChannelItem,
 } from './liveFeed';
@@ -25,6 +27,45 @@ export interface LiveChannelResult {
 	failedCount: number;
 }
 
+export function formatMissingApiKeysMessage(missingKeys: readonly string[]): string {
+	const keyList = missingKeys.join(', ');
+	const isSingular = missingKeys.length === 1;
+	return `Live feed is not configured: ${keyList} ${
+		isSingular ? 'is' : 'are'
+	} missing. Copy .env.example to .env and add your key${isSingular ? '' : 's'}.`;
+}
+
+export class LiveFeedConfigurationError extends Error {
+	readonly missingKeys: string[];
+
+	constructor(missingKeys: string[]) {
+		super(formatMissingApiKeysMessage(missingKeys));
+		this.name = 'LiveFeedConfigurationError';
+		this.missingKeys = missingKeys;
+	}
+}
+
+export function isLiveFeedConfigurationError(
+	error: unknown
+): error is LiveFeedConfigurationError {
+	return error instanceof LiveFeedConfigurationError;
+}
+
+function hasApiKey(value: string | undefined): boolean {
+	return typeof value === 'string' && value.trim() !== '';
+}
+
+function assertApiKeysConfigured(
+	requiredKeys: Array<{ name: string; value: string | undefined }>
+): void {
+	const missingKeys = requiredKeys
+		.filter(({ value }) => !hasApiKey(value))
+		.map(({ name }) => name);
+	if (missingKeys.length > 0) {
+		throw new LiveFeedConfigurationError(missingKeys);
+	}
+}
+
 function updateQueryStringParameters(uri: string, params: Record<string, string>): string {
 	let result = uri;
 	const hasQueryString = uri.indexOf('?') !== -1;
@@ -46,17 +87,6 @@ function updateQueryStringParameters(uri: string, params: Record<string, string>
 	});
 
 	return result;
-}
-
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-	if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-		return undefined;
-	}
-	return value as Record<string, unknown>;
-}
-
-function getString(value: unknown): string {
-	return typeof value === 'string' ? value : '';
 }
 
 async function fetchJson(url: string, headers?: Record<string, string>): Promise<unknown> {
@@ -128,6 +158,10 @@ export async function getLiveChannels(): Promise<LiveChannelResult> {
 		return { items: [], failedCount: 0 };
 	}
 
+	assertApiKeysConfigured([
+		{ name: 'HOLODEX_API_KEY', value: HOLODEX_API_KEY },
+	]);
+
 	const url = updateQueryStringParameters(HOLODEX_LIVE_URL, {
 		channels: savedChannels.map((channel) => channel.id).join(','),
 	});
@@ -153,6 +187,8 @@ export async function getChannelOtherLive(): Promise<LiveChannelResult> {
 	if (savedChannels.length === 0) {
 		return { items: [], failedCount: 0 };
 	}
+
+	assertApiKeysConfigured([{ name: 'GG_API_KEY', value: GG_API_KEY }]);
 
 	const results = await mapWithConcurrency(
 		savedChannels,
@@ -193,22 +229,21 @@ export async function getChannelOtherLive(): Promise<LiveChannelResult> {
 }
 
 export async function getChannelID(channelName: string): Promise<ChannelSearchItem[]> {
-	try {
-		const url = updateQueryStringParameters(YOUTUBE_SEARCH_URL, {
-			part: 'snippet',
-			q: channelName,
-			type: 'channel',
-			key: GG_API_KEY,
-		});
-		const json = await fetchJson(url);
-		return filterId(json);
-	} catch (error) {
-		console.error(error);
-		return [];
-	}
+	assertApiKeysConfigured([{ name: 'GG_API_KEY', value: GG_API_KEY }]);
+
+	const url = updateQueryStringParameters(YOUTUBE_SEARCH_URL, {
+		part: 'snippet',
+		q: channelName,
+		type: 'channel',
+		key: GG_API_KEY,
+	});
+	const json = await fetchJson(url);
+	return filterId(json);
 }
 
 export async function getChannelInfo(channelId: string): Promise<{ id: string; name: string; thumbnail: string } | null> {
+	assertApiKeysConfigured([{ name: 'GG_API_KEY', value: GG_API_KEY }]);
+
 	try {
 		const url = updateQueryStringParameters(YOUTUBE_CHANNELS_URL, {
 			part: 'snippet',

@@ -35,9 +35,9 @@ function Search() {
                 key: channel.ChannelIDs || `channel-${index}`
             }));
             setChannels(channelsWithKeys);
-        } catch (error: any) {
+        } catch (error) {
             console.error('Error fetching channel data:', error);
-            setError(error.message || 'Failed to fetch channels');
+            setError(error instanceof Error && error.message ? error.message : 'Failed to fetch channels');
             setChannels([]);
         } finally {
             setLoading(false);

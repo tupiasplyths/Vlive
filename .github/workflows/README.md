@@ -39,7 +39,18 @@ It does not trigger on branch pushes or pull requests. Because workflows are ind
 
 ### `opencode.yml` — OpenCode
 
-Comment-triggered helper (`/oc` or `/opencode`) that runs the OpenCode GitHub action. Requires the `OPENCODE_API_KEY` repository secret.
+Comment-triggered helper (`/oc` or `/opencode`) that runs the OpenCode GitHub action. Requires the `OPENCODE_API_KEY` repository secret. `actions/checkout` is pinned to a commit SHA like the other workflows; `anomalyco/opencode/github@latest` is intentionally left on `@latest` because the `github/` action only exists on that repository's moving `latest` tag (it is not included in versioned release tags).
+
+## Action Pinning and Caching
+
+All GitHub Actions referenced by `ci.yml`, `build-and-release.yml`, and `opencode.yml`'s checkout are pinned to full 40-character commit SHAs with a trailing comment naming the release tag (for example `# v4.4.0`), rather than moving major-version tags. When upgrading an action, resolve the tag's commit SHA (peeling annotated tags) and update both the SHA and the comment.
+
+Workflows cache dependencies with `actions/cache` (also SHA-pinned):
+
+- **Bun install cache** — `~/.bun/install/cache` in every job that runs `bun install` (`ci.yml` typecheck/web-export; `build-and-release.yml` validate/build-web/build-android), keyed on OS + `BUN_VERSION` + `hashFiles('bun.lockb')` with a restore key on OS + Bun version.
+- **Gradle caches** — `~/.gradle/caches` and `~/.gradle/wrapper` in the Android build job only, restored before Expo prebuild/Gradle runs, keyed on OS + `hashFiles('bun.lockb', 'package.json', 'app.json')` with a restore key on OS.
+
+Cache keys use `restore-keys` so a miss (new lockfile, first run, expired cache) falls back to an older prefix or simply runs without a cache; cache steps are non-fatal on misses and do not gate job success. The Android SDK/NDK themselves are deliberately **not** cached: they are large (hundreds of MB to GB), installed and licensed by `android-actions/setup-android`, and caching them is fragile across runner images/package versions.
 
 ## Required Secrets
 

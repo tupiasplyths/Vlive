@@ -11,14 +11,14 @@ export interface SavedChannel {
 	thumbnail: string;
 }
 
-function asRecord(value: unknown): Record<string, unknown> | undefined {
+export function asRecord(value: unknown): Record<string, unknown> | undefined {
 	if (typeof value !== 'object' || value === null || Array.isArray(value)) {
 		return undefined;
 	}
 	return value as Record<string, unknown>;
 }
 
-function getString(value: unknown): string {
+export function getString(value: unknown): string {
 	return typeof value === 'string' ? value : '';
 }
 

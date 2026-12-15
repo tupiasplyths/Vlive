@@ -32,7 +32,8 @@
     "typescript": "~5.9.2"
   },
   "devDependencies": {
-    "@babel/core": "^7.25.2"
+    "@babel/core": "^7.25.2",
+    "bun-types": "^1.4.5"
   },
   "expo": {
     "doctor": {
