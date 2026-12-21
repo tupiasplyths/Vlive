@@ -28,6 +28,16 @@
       "eas": {
         "projectId": "0f0b2905-e090-42af-90e7-4615f87142f3"
       }
-    }
+    },
+    "plugins": [
+      "expo-background-task",
+      [
+        "expo-notifications",
+        {
+          "color": "#DC2626",
+          "defaultChannel": "live-channels"
+        }
+      ]
+    ]
   }
 }

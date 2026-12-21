@@ -11,6 +11,7 @@ import {
 import { dedupeLiveItems } from '../utils/liveFeed';
 import { openYouTubeVideo } from '../utils/Redirect';
 import { handleDelete } from '../utils/ResponseHelper';
+import { handleLiveFeedUpdate } from '../utils/pushNotifications';
 
 const FOCUS_REFRESH_THROTTLE_MS = 60_000;
 
@@ -76,7 +77,13 @@ const LiveChannels = (): React.JSX.Element => {
 			const youtubeFailedCount =
 				youtubeResult.status === 'fulfilled' ? youtubeResult.value.failedCount : 0;
 
-			setOtherLive(dedupeLiveItems([...holodexData, ...youtubeData]));
+			const liveItems = dedupeLiveItems([...holodexData, ...youtubeData]);
+			const feedComplete =
+				holodexResult.status === 'fulfilled' &&
+				youtubeResult.status === 'fulfilled' &&
+				youtubeResult.value.failedCount === 0;
+			setOtherLive(liveItems);
+			void handleLiveFeedUpdate(liveItems, feedComplete);
 			const errorMessages: string[] = [];
 			if (missingKeys.size > 0) {
 				errorMessages.push(formatMissingApiKeysMessage(Array.from(missingKeys)));

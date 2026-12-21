@@ -10,7 +10,13 @@ import { Input, Flush } from './components/inputs';
 import { Search } from './components/search';
 import ChannelList from './components/channelList';
 import PCControl from './components/PCControl';
+import NotificationSettings from './components/notificationSettings';
 import Toast from 'react-native-toast-message';
+import { openYouTubeVideo } from './utils/Redirect';
+import {
+	startNotificationWatcher,
+	subscribeToNotificationTaps,
+} from './utils/pushNotifications';
 
 
 const Drawer = createDrawerNavigator();
@@ -39,7 +45,18 @@ const HomeScreenWithRefresh = ({ navigation }: any) => {
 };
 
 export default function App() {
-	
+	React.useEffect(() => {
+		const stopWatching = startNotificationWatcher();
+		const unsubscribeTaps = subscribeToNotificationTaps((videoId) => {
+			void openYouTubeVideo(videoId);
+		});
+
+		return () => {
+			unsubscribeTaps();
+			stopWatching();
+		};
+	}, []);
+
 	return (
 	<GestureHandlerRootView style={{ flex: 1 }}>
 		<NavigationContainer>
@@ -47,6 +64,7 @@ export default function App() {
 				<Drawer.Screen name="Home" component={HomeScreenWithRefresh} />
 				<Drawer.Screen name="My Channels" component={ChannelList} />
 				<Drawer.Screen name="Search Channel" component={Search} />
+				<Drawer.Screen name="Notifications" component={NotificationSettings} />
 				<Drawer.Screen name="PC Control" component={PCControl} />
 				<Drawer.Screen name="Add by ID" component={Input} />
 				<Drawer.Screen name="Flush" component={Flush} />
