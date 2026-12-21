@@ -7,6 +7,7 @@ A React Native / Expo app for tracking live channels and controlling home PCs.
 - **Live channels feed** — shows currently live streams from saved YouTube channels via the Holodex and YouTube Data APIs, with pull-to-refresh.
 - **Channel management** — save channels as Holodex or YouTube entries in AsyncStorage, view and delete them, and add channels by ID or by search.
 - **Channel search** — search YouTube channels by name and add them to your saved list.
+- **Live notifications** — opt-in alerts when a saved channel goes live, configured from the **Notifications** drawer screen. Android uses system notifications with periodic background checks (minimum ~15 minutes, scheduled by Android) and foreground checks every 5 minutes while the app is open. Desktop browsers use the browser Notification API and check every 2 minutes while the tab is open; closed-tab web push is not configured because it requires a push server. Enabling notifications waits for a complete live check to mark currently live streams as seen before alerts begin, each new live video is notified once, and tapping a notification opens YouTube.
 - **PC Control** — check the online status of a hardcoded list of PCs and send wake requests to a WakePC server. PC names are currently hardcoded in `components/PCControl.tsx` rather than user-configurable in the app.
 - **Cross-platform** — runs on Android, iOS, and web through Expo.
 
@@ -95,15 +96,23 @@ Do not use `npm` or `yarn` in this repository; `bun.lockb` is the single source 
 │   ├── channelList.tsx      # Saved channel list management
 │   ├── inputs.tsx           # Add-by-ID and flush screens
 │   ├── liveChannels.tsx     # Live channels feed
+│   ├── notificationSettings.tsx # Live notification preferences screen
 │   ├── PCCard.tsx           # Per-PC status/wake card
 │   ├── PCControl.tsx        # PC Control screen (hardcoded PC list)
 │   └── search.tsx           # Channel search screen
 ├── utils/
 │   ├── fetchChannels.ts     # Holodex and YouTube API calls
+│   ├── liveFeed.ts          # Live feed normalization helpers
+│   ├── liveNotificationCore.ts    # Seen-video filtering and notification payloads
+│   ├── liveNotificationManager.ts # Live notification checks and dedupe storage
+│   ├── notificationPreferences.ts # AsyncStorage notification toggle/seen IDs
 │   ├── pcApi.ts             # WakePC server API calls
+│   ├── pushNotifications.ts # Web Notification API and tab polling
+│   ├── pushNotifications.native.ts # Native notifications and background task
 │   ├── Redirect.ts          # Open videos in YouTube
 │   ├── ResponseHelper.ts    # Add/delete channel helpers
-│   └── storage.ts           # AsyncStorage channel persistence
+│   ├── storage.ts           # AsyncStorage channel persistence
+│   └── __tests__/           # Bun unit tests (live feed, notification core, manager)
 ├── Types/
 │   └── env.d.ts             # `@env` module declarations
 ├── assets/                  # Icons, splash images, static assets
@@ -115,6 +124,18 @@ Do not use `npm` or `yarn` in this repository; `bun.lockb` is the single source 
 ├── .env.example             # Environment variable template
 └── package.json             # Dependencies and scripts
 ```
+
+## Live Notifications
+
+Open the **Notifications** screen from the drawer to turn alerts on or off, check permission and background-check status, and send a test notification.
+
+Notifications are generated on-device by polling the existing Holodex/YouTube live endpoints and comparing against saved live video IDs in AsyncStorage. No Firebase/Expo push server or extra environment variables are required, and the existing API keys in `.env` are used.
+
+- **Android:** uses `expo-notifications` with a high-importance `live-channels` channel and `expo-background-task` for periodic background checks (`minimumInterval: 15` minutes). Foreground checks run every 5 minutes while active, on app resume, and from Home feed refreshes. Android controls exact background timing, so Doze/battery optimization can delay alerts. Background tasks are not available in Expo Go; use a development or production build (`bun run android` or the release APK). Android 13+ asks for notification permission when enabling alerts.
+- **Desktop browser:** uses the browser `Notification` API and checks every 2 minutes while the tab is open, on tab visibility/resume, and at startup. Mobile browsers are marked unsupported because their `Notification` constructor behavior differs from desktop. Browsers only allow notifications in a secure context (HTTPS or `localhost`). Notifications stop when the tab is closed; true closed-tab Web Push needs a server with VAPID keys, which this repo does not include.
+- **iOS:** uses the same native notification/background-task code on a best-effort basis. iOS background scheduling is opportunistic and heavily throttled, so alerts may be delayed while the app is closed.
+- **Seeding and dedupe:** enabling notifications writes a pending-seed marker before any check can run. Alerts stay silent until a complete check succeeds (every saved source and YouTube channel request succeeded); that check records currently live video IDs as seen and clears the pending marker. Incomplete or failed checks leave the marker set, preventing a burst of old alerts. After setup, each newly detected live video is notified once; tapping opens YouTube.
+- **Failure behavior:** pending seeding never clears on partial or failed feeds. After setup, partial feed failures still notify from successfully fetched channels while preserving existing seen IDs; a failed notification send leaves that video unseen so it retries on the next check. A known-ID storage write failure is surfaced to the caller instead of silently reporting success. Missing API keys, missing permission, or disabled notifications skip sending alerts.
 
 ## CI and Releases
 
